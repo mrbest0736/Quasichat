@@ -3,6 +3,17 @@ import random
 from collections import Counter
 import pickle
 
+# Prefer to use the faster PyTorch model and tokenizer for the demo when
+# available. We'll import them lazily to avoid hard dependency for the
+# pure-Python implementation.
+try:
+    from pytorch_model import TransformerLM, sample_sequence
+    from tokenizer_hf import HFTokenizerWrapper
+
+    _TORCH_AVAILABLE = True
+except Exception:
+    _TORCH_AVAILABLE = False
+
 
 class AdvancedTransformerLLM:
     def __init__(
@@ -354,6 +365,16 @@ class AdvancedTransformerLLM:
 
     def generate(self, prompt, max_new_tokens=100, temperature=0.8, top_k=40):
         """Generate text using the model"""
+        # Safety cap for pure-Python model: keep generation short to avoid
+        # extremely slow runs. If you want larger runs, use a PyTorch/numpy
+        # implementation or smaller model sizes.
+        if max_new_tokens > 64:
+            print(
+                f"Warning: capping max_new_tokens from {max_new_tokens} to 64 "
+                "for this pure‑Python demo (performance reasons)."
+            )
+            max_new_tokens = 64
+
         # Tokenize input
         input_ids = self.tokenizer.encode(prompt)
 
@@ -600,15 +621,8 @@ class AdvancedTokenizer:
 def create_advanced_llm():
     """Create and demonstrate the advanced LLM"""
     # Initialize model
-    model = AdvancedTransformerLLM(
-        vocab_size=10000,  # Smaller for demo
-        d_model=256,  # Smaller for demo
-        n_heads=8,
-        n_layers=4,
-        max_seq_len=512,
-    )
-
-    # Sample training data
+    # Demo: if PyTorch + tokenizer wrappers are available, use them for a
+    # fast demo. Otherwise, fall back to the pure-Python toy model above.
     training_texts = [
         "The quick brown fox jumps over the lazy dog.",
         "Machine learning is a subset of artificial intelligence.",
@@ -622,6 +636,54 @@ def create_advanced_llm():
         "Large language models can perform various tasks.",
         "Neural networks learn patterns from data.",
     ]
+
+    if _TORCH_AVAILABLE:
+        print("Using PyTorch TransformerLM demo (fast)")
+        # Build tokenizer and vocab
+        tok = HFTokenizerWrapper(vocab_size=2000)
+        tok.build_from_texts(training_texts)
+
+        # small model for demo
+        model = TransformerLM(
+            vocab_size=tok.vocab_size,
+            d_model=64,
+            n_heads=4,
+            n_layers=2,
+            dim_ff=256,
+            max_seq_len=128,
+        )
+
+        # Run a small generation using sample_sequence
+        print("Building vocabulary (tokenizer)...")
+        prompt = "Machine learning is"
+        enc = tok.encode(prompt)
+        import torch
+
+        device = torch.device("cpu")
+        model.to(device)
+        input_ids = torch.tensor([enc], dtype=torch.long, device=device)
+        gen = sample_sequence(
+            model,
+            input_ids,
+            max_new_tokens=20,
+            temperature=0.8,
+            top_k=40,
+            device=device,
+        )
+        out_ids = gen[0].tolist()
+        print(f"Input: {prompt}")
+        print(f"Generated: {tok.decode(out_ids)}")
+        return model
+
+    # fallback: pure-Python toy model
+    print("Using pure-Python AdvancedTransformerLLM demo (slow)")
+    model = AdvancedTransformerLLM(
+        vocab_size=1024,
+        d_model=64,
+        n_heads=4,
+        n_layers=2,
+        max_seq_len=128,
+    )
 
     # Build vocabulary
     print("Building vocabulary...")
